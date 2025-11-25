@@ -1,0 +1,166 @@
+import cv2, csv, time, argparse
+from collections import deque, defaultdict
+from pathlib import Path
+from src.hand_module import HandAnalyzer
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT  = ROOT / "data" / "hand_right_samples.csv"
+OUT.parent.mkdir(parents=True, exist_ok=True)
+
+def put_text(img, txt, org, scale=0.6, color=(255,255,255), bg=(0,0,0)):
+    (w,h),_ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    x,y = org; cv2.rectangle(img,(x-2,y-h-6),(x+w+2,y+4),bg,-1)
+    cv2.putText(img,txt,(x,y),cv2.FONT_HERSHEY_SIMPLEX,scale,color,1,cv2.LINE_AA)
+
+# ---------- abertura robusta de câmara ----------
+def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
+    import time
+    api = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}.get(backend, cv2.CAP_ANY)
+    cap = cv2.VideoCapture(index, api)
+    if use_mjpg:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH,  width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    ok_total = False
+    for _ in range(warmup):
+        ok, frame = cap.read()
+        if ok and frame is not None and frame.size and frame.mean() > 1.0:
+            ok_total = True
+            break
+        time.sleep(0.02)
+    if not ok_total:
+        cap.release()
+        return None
+    return cap
+
+def open_cam_auto(camera_arg, width, height):
+    import itertools
+    indices = [camera_arg] if camera_arg >= 0 else [0,1,2,3,4]
+    for idx, backend, use_mjpg in itertools.product(indices, ["dshow","msmf"], [True, False]):
+        cap = try_open(idx, width, height, backend, use_mjpg=use_mjpg)
+        if cap is not None:
+            print(f"[INFO] Câmara OK: index={idx} backend={backend} mjpg={use_mjpg}")
+            return cap
+    raise RuntimeError("Nenhuma combinação index/backend/codec deu vídeo valido. "
+                       "Confirma que a Virtual Camera do Camo esta ativa e livre.")
+# ------------------------------------------------
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--camera", type=int, default=-1, help="-1 auto; 0=webcam; 1=iPhone/Camo")
+    ap.add_argument("--width", type=int, default=1280)
+    ap.add_argument("--height", type=int, default=720)
+    ap.add_argument("--mirror", dest="mirror", action="store_true", default=True,
+                    help="Fonte espelhada (Camo). Defeito=True.")
+    ap.add_argument("--no-mirror", dest="mirror", action="store_false",
+                    help="Desativa espelho.")
+    ap.add_argument("--no-autoswap", dest="autoswap", action="store_false", default=True,
+                    help="Desativa correção automática Left/Right.")
+    args = ap.parse_args()
+
+    cap = open_cam_auto(args.camera, args.width, args.height)
+    # só direita, mas mantemos auto_swap para identificar bem
+    hand = HandAnalyzer(mirror=args.mirror, auto_swap=args.autoswap)
+
+    write_header = not OUT.exists()
+    f = open(OUT, "a", newline="", encoding="utf-8"); w = csv.writer(f)
+    if write_header:
+        w.writerow(["ts","wrist_ext","ulnar_dev","finger_spread","speed",
+                    "ext_mean_1s","speed_mean_1s","rest_ratio","label"])
+    print(f"[INFO] A guardar (mao direita) em: {OUT}")
+
+    delay_time, record_time = 5000, 10000
+    save_every_ms = 200
+    current_label = 0
+    delay_active = recording = False
+    delay_start = record_start = last_save = 0
+    saved = 0
+
+    hist_ext   = defaultdict(deque)
+    hist_speed = defaultdict(deque)
+    hist_rest  = defaultdict(deque)
+    TH_SPEED_REST = 15.0
+
+    while True:
+        ok, frame = cap.read()
+        if not ok: break
+        t = time.time(); now_ms = int(t*1000)
+
+        obs_list = hand.process(frame)
+        frame = hand.draw(frame, obs_list)
+
+        y0 = 30
+        # filtra só mão direita
+        right_obs = [o for o in obs_list if o.handedness == "Right"]
+
+        if right_obs:
+            obs = right_obs[0]           # se por acaso houver 2, usa a primeira Right
+            m = obs.metrics
+            side = "Right"
+
+            hist_ext[side].append((t, m.wrist_ext_deg))
+            hist_speed[side].append((t, m.speed_px))
+            hist_rest[side].append((t, m.speed_px < TH_SPEED_REST))
+            for dq in (hist_ext[side], hist_speed[side], hist_rest[side]):
+                while dq and (t - dq[0][0]) > 10.0: dq.popleft()
+
+            ext_vals = [v for tt,v in hist_ext[side] if (t-tt) <= 1.0]
+            spd_vals = [v for tt,v in hist_speed[side] if (t-tt) <= 1.0]
+            ext_mean_1s   = sum(ext_vals)/len(ext_vals) if ext_vals else m.wrist_ext_deg
+            speed_mean_1s = sum(spd_vals)/len(spd_vals) if spd_vals else m.speed_px
+
+            rest_ratio = 0.0
+            if len(hist_rest[side]) >= 2:
+                rest_time = 0.0; pt, pr = hist_rest[side][0]
+                for tt, rr in list(hist_rest[side])[1:]:
+                    dt = tt - pt
+                    if pr: rest_time += dt
+                    pt, pr = tt, rr
+                span = hist_rest[side][-1][0] - hist_rest[side][0][0]
+                if span > 0: rest_ratio = rest_time/span
+
+            put_text(frame, f"Right: Ext:{m.wrist_ext_deg:.0f}°  Ulnar:{m.ulnar_dev_deg:.0f}°  Vel:{m.speed_px:.0f}px/s  Rep:{rest_ratio:.2f}", (10,y0))
+            y0 += 28
+
+            if recording and (now_ms - last_save >= save_every_ms):
+                w.writerow([int(time.time()),
+                            f"{m.wrist_ext_deg:.4f}", f"{m.ulnar_dev_deg:.4f}",
+                            f"{m.finger_spread:.6f}", f"{m.speed_px:.4f}",
+                            f"{ext_mean_1s:.4f}", f"{speed_mean_1s:.4f}",
+                            f"{rest_ratio:.4f}", current_label])
+                f.flush(); saved += 1; last_save = now_ms
+        else:
+            put_text(frame, "Sem mao direita detetada", (10,30), color=(0,0,255))
+
+        status = {0:"(OFF)", 1:"[OK]", 2:"[RISCO]"}
+        put_text(frame, f"Rótulo: {status[current_label]}  |  Teclas: 1=OK  2=RISCO  q=SAIR", (10,120), color=(0,255,255))
+        put_text(frame, f"Amostras guardadas: {saved}", (10,148))
+
+        if delay_active:
+            remaining = max(0, delay_time - (now_ms - delay_start))
+            put_text(frame, f"A iniciar em {remaining/1000:.1f}s", (10,176), color=(0,200,255))
+            if remaining <= 0:
+                delay_active = False; recording = True; record_start = last_save = now_ms
+
+        if recording:
+            elapsed = now_ms - record_start
+            put_text(frame, f"A gravar ({max(0,record_time-elapsed)/1000:.1f}s rest.)", (10,204), color=(0,255,0))
+            if elapsed >= record_time:
+                recording = False; current_label = 0
+
+        cv2.imshow("Recolha Mao Direita - delay+auto-stop", frame)
+        k = cv2.waitKey(1) & 0xFF
+        if k == ord('q'): break
+        elif k == ord('1'):
+            current_label = 1; delay_active = True; delay_start = int(time.time()*1000); recording = False
+        elif k == ord('2'):
+            current_label = 2; delay_active = True; delay_start = int(time.time()*1000); recording = False
+
+    f.close(); cap.release(); cv2.destroyAllWindows()
+    print(f"[OK] Guardado em {OUT}")
+
+if __name__ == "__main__":
+    main()
