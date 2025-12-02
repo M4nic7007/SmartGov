@@ -1,3 +1,4 @@
+# src/right_hand/train_right_hand_model.py
 from pathlib import Path
 import pandas as pd
 
@@ -13,11 +14,15 @@ from sklearn.metrics import (
 )
 from joblib import dump
 
-ROOT = Path(__file__).resolve().parents[2]
+from src.config import ROOT
+
+
+# ---------- Caminhos ----------
 DATA = ROOT / "data" / "hand_right_samples.csv"
 OUT  = ROOT / "outputs" / "hand_right_model.pkl"
 OUT.parent.mkdir(parents=True, exist_ok=True)
 
+# ---------- Features ----------
 FEATS = [
     "wrist_ext_deg",
     "ulnar_dev_deg",
@@ -30,20 +35,37 @@ FEATS = [
 
 
 def main():
-    print(f"[INFO] A carregar dados de {DATA}")
+
+    print(f"[INFO] A carregar dados de: {DATA}")
+
+    # ---------- Verificação ----------
+    if not DATA.exists():
+        print("[ERRO] Dataset mão direita não encontrado. Recolhe dados primeiro.")
+        return
+
     df = pd.read_csv(DATA)
 
+    # aceitar apenas labels válidos (1=OK, 2=RISCO)
     df = df[df["label"].isin([1, 2])].copy()
     df = df.dropna(subset=FEATS + ["label"])
 
-    # y=1 → risco, y=0 → ok
-    y = (df["label"].values == 2).astype(int)
-    X = df[FEATS].astype(float).values
+    if df.empty:
+        print("[ERRO] Dataset sem linhas válidas.")
+        return
 
-    print(f"[INFO] N amostras: {len(df)}")
+    # converter features para float
+    for c in FEATS:
+        df[c] = df[c].astype(float)
+
+    # y: 1 = risco | 0 = ok
+    y = (df["label"].values == 2).astype(int)
+    X = df[FEATS].values
+
+    print(f"[INFO] Nº amostras: {len(df)}")
     print(f"[INFO] Distribuição classes (0=OK, 1=RISCO):")
     print(pd.Series(y).value_counts())
 
+    # ---------- Modelo ----------
     clf = RandomForestClassifier(
         n_estimators=300,
         max_depth=10,
@@ -53,44 +75,56 @@ def main():
         n_jobs=-1,
     )
 
+    # ---------- Cross-validation ----------
+    print("\n[INFO] Validação cruzada (5-fold)...")
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
     scores = cross_validate(
-        clf, X, y, cv=cv,
+        clf, X, y,
+        cv=cv,
         scoring=["precision", "recall", "f1", "roc_auc"],
         n_jobs=-1,
     )
 
-    print("\n[CV] Métricas medias (5-fold):")
+    print("\n[CV] Métricas médias (5-fold):")
     print(f"  Precisão:  {scores['test_precision'].mean():.3f}")
     print(f"  Revocação: {scores['test_recall'].mean():.3f}")
     print(f"  F1:        {scores['test_f1'].mean():.3f}")
     print(f"  ROC-AUC:   {scores['test_roc_auc'].mean():.3f}")
 
+    # ---------- Hold-out ----------
+    print("\n[INFO] Hold-out (20% teste)...")
+
     Xtr, Xte, ytr, yte = train_test_split(
-        X, y, test_size=0.2, stratify=y, random_state=42
+        X, y,
+        test_size=0.2,
+        stratify=y,
+        random_state=42
     )
 
     clf.fit(Xtr, ytr)
     ypred = clf.predict(Xte)
     yprob = clf.predict_proba(Xte)[:, 1]
 
-    print("\n[TEST] Matriz de confusao (linhas=verdade, colunas=previsao):")
+    print("\n[TEST] Matriz de confusão:")
     print(confusion_matrix(yte, ypred))
 
-    print("\n[TEST] Classification report:")
+    print("\n[TEST] Classification Report:")
     print(classification_report(yte, ypred, target_names=["ok", "risco"], digits=3))
 
-    print("[TEST] Metricas agregadas:")
+    print("[TEST] Métricas agregadas:")
     print("  Precisão:", precision_score(yte, ypred, zero_division=0))
     print("  Revocação:", recall_score(yte, ypred, zero_division=0))
     print("  F1:", f1_score(yte, ypred, zero_division=0))
+
     try:
         print("  ROC-AUC:", roc_auc_score(yte, yprob))
-    except ValueError:
-        print("  ROC-AUC: nao disponível (so uma classe no teste).")
+    except:
+        print("  ROC-AUC: não disponível (classes insuficientes).")
 
+    # ---------- Guardar modelo ----------
     dump(clf, OUT)
-    print(f"\n[OK] Modelo mao DIREITA guardado em {OUT}")
+    print(f"\n[OK] Modelo mão DIREITA guardado em: {OUT}")
 
 
 if __name__ == "__main__":
