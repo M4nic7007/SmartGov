@@ -48,8 +48,8 @@ def main():
 
     # ------- índices das câmaras -------
     ap.add_argument("--cam-posture", type=int, default=-2, help="Índice da câmara para postura")
-    ap.add_argument("--cam-face", type=int, default=0, help="Índice da câmara para face/fadiga")
-    ap.add_argument("--cam-hands", type=int, default=1, help="Índice da câmara para mãos (opcional; -1 desativa)")
+    ap.add_argument("--cam-face", type=int, default=1, help="Índice da câmara para face/fadiga")
+    ap.add_argument("--cam-hands", type=int, default=0, help="Índice da câmara para mãos (opcional; -1 desativa)")
 
     # resoluções
     ap.add_argument("--width-posture", type=int, default=1280)
