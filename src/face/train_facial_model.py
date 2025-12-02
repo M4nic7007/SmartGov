@@ -1,48 +1,104 @@
 from pathlib import Path
 import pandas as pd
-from sklearn.model_selection import StratifiedKFold, train_test_split, cross_val_score
-from sklearn.preprocessing import StandardScaler
-from sklearn.pipeline import Pipeline
+
+from sklearn.model_selection import StratifiedKFold, train_test_split, cross_validate
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, f1_score, precision_score, recall_score
+from sklearn.metrics import (
+    classification_report,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+    confusion_matrix,
+)
 from joblib import dump
 
-
+# paths
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data" / "facial_samples.csv"
 OUT  = ROOT / "outputs" / "facial_model.pkl"
 OUT.parent.mkdir(parents=True, exist_ok=True)
 
-FEATS = ["ear_left","ear_right","ear_mean","ear_mean_1s","ear_std_1s","perclos_3s"]
+# features usadas
+FEATS = ["ear_left", "ear_right", "ear_mean", "ear_mean_1s", "ear_std_1s", "perclos_3s"]
+
 
 def main():
+    print(f"[INFO] A carregar dados de {DATA}")
     df = pd.read_csv(DATA)
-    df = df[df["label"].isin([1,2])].copy()
-    y = (df["label"].values == 2).astype(int)  # 1 = fadiga
+
+    # Labels 1 (OK) e 2 (FADIGA)
+    df = df[df["label"].isin([1, 2])].copy()
+
+
+    df = df.dropna(subset=FEATS + ["label"])
+
+    # y=1 -> Fadiga, y=0 -> OK
+    y = (df["label"].values == 2).astype(int)
     X = df[FEATS].astype(float).values
 
-    pipe = Pipeline([
-        ("scaler", StandardScaler()),
-        ("clf", RandomForestClassifier(
-            n_estimators=300, max_depth=None, class_weight="balanced", random_state=42
-        ))
-    ])
+    print(f"[INFO] N amostras: {len(df)}")
+    print(f"[INFO] Distribuicao classes (0=OK, 1=FADIGA):")
+    print(pd.Series(y).value_counts())
 
+    # modelo (sem scaler, árvores não precisam)
+    clf = RandomForestClassifier(
+        n_estimators=300,
+        max_depth=10,
+        min_samples_leaf=5,
+        class_weight="balanced",
+        random_state=42,
+        n_jobs=-1,
+    )
+
+    # Validação cruzada estratificada com várias métricas
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-    f1 = cross_val_score(pipe, X, y, cv=cv, scoring="f1").mean()
+    scores = cross_validate(
+        clf,
+        X,
+        y,
+        cv=cv,
+        scoring=["precision", "recall", "f1", "roc_auc"],
+        n_jobs=-1,
+    )
 
-    Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
-    pipe.fit(Xtr, ytr)
-    ypred = pipe.predict(Xte)
+    print("\n[CV] Metricas medias (5-fold):")
+    print(f"  Precisão:  {scores['test_precision'].mean():.3f}")
+    print(f"  Revocação: {scores['test_recall'].mean():.3f}")
+    print(f"  F1:        {scores['test_f1'].mean():.3f}")
+    print(f"  ROC-AUC:   {scores['test_roc_auc'].mean():.3f}")
 
-    print(f"[CV] F1(RF)={f1:.3f}")
-    print(classification_report(yte, ypred, target_names=["ok","fadiga"], digits=3))
-    print("Precisao:", precision_score(yte, ypred, zero_division=0))
-    print("Revocacao:", recall_score(yte, ypred, zero_division=0))
-    print("F1:", f1_score(yte, ypred, zero_division=0))
+    # hold-out final para relatório (20% teste)
+    Xtr, Xte, ytr, yte = train_test_split(
+        X,
+        y,
+        test_size=0.2,
+        stratify=y,
+        random_state=42,
+    )
 
-    dump(pipe, OUT)
-    print(f"[OK] Modelo guardado em {OUT}")
+    clf.fit(Xtr, ytr)
+    ypred = clf.predict(Xte)
+    yprob = clf.predict_proba(Xte)[:, 1]
+
+    print("\n[TEST] Matriz de confusao (linhas = verdade, colunas = previsao):")
+    print(confusion_matrix(yte, ypred))
+
+    print("\n[TEST] Classification report:")
+    print(classification_report(yte, ypred, target_names=["ok", "fadiga"], digits=3))
+
+    print("[TEST] Metricas agregadas:")
+    print("  Precisao:", precision_score(yte, ypred, zero_division=0))
+    print("  Revocacao:", recall_score(yte, ypred, zero_division=0))
+    print("  F1:", f1_score(yte, ypred, zero_division=0))
+    try:
+        print("  ROC-AUC:", roc_auc_score(yte, yprob))
+    except ValueError:
+        print("  ROC-AUC: nao disponivel (so uma classe no teste).")
+
+    dump(clf, OUT)
+    print(f"\n[OK] Modelo facial guardado em {OUT}")
+
 
 if __name__ == "__main__":
     main()

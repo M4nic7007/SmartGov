@@ -1,11 +1,16 @@
 from pathlib import Path
 import pandas as pd
-from sklearn.model_selection import StratifiedKFold, train_test_split, cross_val_score
-from sklearn.preprocessing import StandardScaler
-from sklearn.pipeline import Pipeline
-from sklearn.linear_model import LogisticRegression
+
+from sklearn.model_selection import StratifiedKFold, train_test_split, cross_validate
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, f1_score, precision_score, recall_score
+from sklearn.metrics import (
+    classification_report,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+    confusion_matrix,
+)
 from joblib import dump
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,34 +18,72 @@ DATA = ROOT / "data" / "posture_samples.csv"
 OUT  = ROOT / "outputs" / "posture_model.pkl"
 OUT.parent.mkdir(parents=True, exist_ok=True)
 
-def main():
-    df = pd.read_csv(DATA)
-    df = df[df["label"].isin([1,2])].copy()
-    X = df[["trunk_deg","shoulder_deg","head_deg"]].astype(float).values
-    y = (df["label"].values == 2).astype(int)  # 1=má postura
+FEATS = ["trunk_inclination_deg", "shoulder_alignment_deg", "head_tilt_deg"]
 
-    pipe_lr = Pipeline([("scaler", StandardScaler()),
-                        ("clf", LogisticRegression(max_iter=500, class_weight="balanced"))])
-    pipe_rf = Pipeline([("scaler", StandardScaler()),
-                        ("clf", RandomForestClassifier(n_estimators=200, class_weight="balanced", random_state=42))])
+
+def main():
+    print(f"[INFO] A carregar dados de {DATA}")
+    df = pd.read_csv(DATA)
+
+    df = df[df["label"].isin([1, 2])].copy()
+    df = df.dropna(subset=FEATS + ["label"])
+
+    # y=1 → má postura, y=0 → ok
+    y = (df["label"].values == 2).astype(int)
+    X = df[FEATS].astype(float).values
+
+    print(f"[INFO] N amostras: {len(df)}")
+    print(f"[INFO] Distribuição classes (0=OK, 1=MA):")
+    print(pd.Series(y).value_counts())
+
+    clf = RandomForestClassifier(
+        n_estimators=300,
+        max_depth=8,
+        min_samples_leaf=5,
+        class_weight="balanced",
+        random_state=42,
+        n_jobs=-1,
+    )
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-    f1_lr = cross_val_score(pipe_lr, X, y, cv=cv, scoring="f1").mean()
-    f1_rf = cross_val_score(pipe_rf, X, y, cv=cv, scoring="f1").mean()
-    best = pipe_rf if f1_rf >= f1_lr else pipe_lr
-    model_name = "RandomForest" if best is pipe_rf else "LogReg"
+    scores = cross_validate(
+        clf, X, y, cv=cv,
+        scoring=["precision", "recall", "f1", "roc_auc"],
+        n_jobs=-1,
+    )
 
-    Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
-    best.fit(Xtr, ytr); ypred = best.predict(Xte)
+    print("\n[CV] Métricas médias (5-fold):")
+    print(f"  Precisão:  {scores['test_precision'].mean():.3f}")
+    print(f"  Revocação: {scores['test_recall'].mean():.3f}")
+    print(f"  F1:        {scores['test_f1'].mean():.3f}")
+    print(f"  ROC-AUC:   {scores['test_roc_auc'].mean():.3f}")
 
-    print(f"[CV] F1(LogReg)={f1_lr:.3f} | F1(RF)={f1_rf:.3f} -> {model_name}")
-    print(classification_report(yte, ypred, target_names=["boa","má"], digits=3))
-    print("Precisao:", precision_score(yte, ypred, zero_division=0))
-    print("Revocacao:", recall_score(yte, ypred, zero_division=0))
-    print("F1:", f1_score(yte, ypred, zero_division=0))
+    Xtr, Xte, ytr, yte = train_test_split(
+        X, y, test_size=0.2, stratify=y, random_state=42
+    )
 
-    dump(best, OUT)
-    print(f"[OK] Modelo guardado em {OUT}")
+    clf.fit(Xtr, ytr)
+    ypred = clf.predict(Xte)
+    yprob = clf.predict_proba(Xte)[:, 1]
+
+    print("\n[TEST] Matriz de confusão (linhas=verdade, colunas=previsão):")
+    print(confusion_matrix(yte, ypred))
+
+    print("\n[TEST] Classification report:")
+    print(classification_report(yte, ypred, target_names=["ok", "ma"], digits=3))
+
+    print("[TEST] Métricas agregadas:")
+    print("  Precisão:", precision_score(yte, ypred, zero_division=0))
+    print("  Revocação:", recall_score(yte, ypred, zero_division=0))
+    print("  F1:", f1_score(yte, ypred, zero_division=0))
+    try:
+        print("  ROC-AUC:", roc_auc_score(yte, yprob))
+    except ValueError:
+        print("  ROC-AUC: não disponível (só uma classe no teste).")
+
+    dump(clf, OUT)
+    print(f"\n[OK] Modelo de postura guardado em {OUT}")
+
 
 if __name__ == "__main__":
     main()
