@@ -2,9 +2,15 @@
 import cv2, csv, time, argparse
 from collections import deque, defaultdict
 from pathlib import Path
-from src.hand_module import HandAnalyzer
-from src.config import CAMERA_HANDS, FRAME_WIDTH, FRAME_HEIGHT, ROOT
 
+from src.hand_module import HandAnalyzer
+from src.config import (
+    CAMERA_HANDS,
+    FRAME_WIDTH,
+    FRAME_HEIGHT,
+    ROOT,
+    TH_SPEED_REST,   # <- vem agora do config
+)
 
 # Caminho do CSV
 OUT = ROOT / "data" / "hand_left_samples.csv"
@@ -104,8 +110,6 @@ def main():
     hist_speed = defaultdict(deque)
     hist_rest  = defaultdict(deque)
 
-    TH_SPEED_REST = 15.0
-
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -130,7 +134,7 @@ def main():
             hist_speed[side].append((t, m.speed_px))
             hist_rest[side].append((t, m.speed_px < TH_SPEED_REST))
 
-            # janelas móveis
+            # janelas móveis (10s)
             for dq in (hist_ext[side], hist_speed[side], hist_rest[side]):
                 while dq and (t - dq[0][0]) > 10.0:
                     dq.popleft()
@@ -180,7 +184,7 @@ def main():
                 last_save = now_ms
 
         else:
-            put_text(frame, "Sem mão esquerda detectada", (10, 30), color=(0, 0, 255))
+            put_text(frame, "Sem mão esquerda detetada", (10, 30), color=(0, 0, 255))
 
         # ---------- overlays ----------
         status = {0:"(OFF)", 1:"[OK]", 2:"[RISCO]"}

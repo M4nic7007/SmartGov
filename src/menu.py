@@ -4,7 +4,6 @@ import subprocess
 import sys
 
 def run_module(module_path: str):
-    """Corre um módulo python tipo 'src.main' num processo à parte."""
     try:
         subprocess.Popen([sys.executable, "-m", module_path])
     except Exception as e:

@@ -4,8 +4,9 @@ import cv2, argparse, time
 from collections import deque, defaultdict
 from pathlib import Path
 from joblib import load
+
 from src.hand_module import HandAnalyzer
-from src.config import CAMERA_HANDS, FRAME_WIDTH, FRAME_HEIGHT
+from src.config import CAMERA_HANDS, FRAME_WIDTH, FRAME_HEIGHT, TH_SPEED_REST
 
 ROOT  = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "outputs" / "hand_right_model.pkl"
@@ -63,7 +64,7 @@ def open_cam_auto(camera_arg, width, height):
 def main():
     ap = argparse.ArgumentParser()
 
-    # ———> Defaults agora do config.py
+    # Defaults agora vindos do config.py
     ap.add_argument("--camera", type=int, default=CAMERA_HANDS)
     ap.add_argument("--width", type=int, default=FRAME_WIDTH)
     ap.add_argument("--height", type=int, default=FRAME_HEIGHT)
@@ -72,13 +73,13 @@ def main():
     ap.add_argument("--no-autoswap", dest="autoswap", action="store_false", default=True)
     ap.add_argument("--win_stats", type=float, default=1.0)
     ap.add_argument("--win_rest", type=float, default=10.0)
-    ap.add_argument("--th_speed_rest", type=float, default=15.0)
+    ap.add_argument("--th_speed_rest", type=float, default=TH_SPEED_REST)
 
     args = ap.parse_args()
 
     clf = load(MODEL)
 
-    # ———> abrir câmara configurada
+    # abrir câmara configurada
     cap = open_cam_auto(args.camera, args.width, args.height)
 
     hand = HandAnalyzer(mirror=args.mirror, auto_swap=args.autoswap)
@@ -110,9 +111,12 @@ def main():
             hist_speed[side].append((t, m.speed_px))
             hist_rest[side].append((t, m.speed_px < args.th_speed_rest))
 
-            while hist_ext[side]   and (t - hist_ext[side][0][0])   > max(args.win_stats, args.win_rest): hist_ext[side].popleft()
-            while hist_speed[side] and (t - hist_speed[side][0][0]) > max(args.win_stats, args.win_rest): hist_speed[side].popleft()
-            while hist_rest[side]  and (t - hist_rest[side][0][0])  > args.win_rest:                    hist_rest[side].popleft()
+            while hist_ext[side]   and (t - hist_ext[side][0][0])   > max(args.win_stats, args.win_rest):
+                hist_ext[side].popleft()
+            while hist_speed[side] and (t - hist_speed[side][0][0]) > max(args.win_stats, args.win_rest):
+                hist_speed[side].popleft()
+            while hist_rest[side]  and (t - hist_rest[side][0][0])  > args.win_rest:
+                hist_rest[side].popleft()
 
             ext_vals = [v for tt,v in hist_ext[side] if (t-tt) <= args.win_stats] or [m.wrist_ext_deg]
             spd_vals = [v for tt,v in hist_speed[side] if (t-tt) <= args.win_stats] or [m.speed_px]
@@ -122,10 +126,12 @@ def main():
 
             rest_ratio = 0.0
             if len(hist_rest[side]) >= 2:
-                rest_time = 0.0; pt, pr = hist_rest[side][0]
+                rest_time = 0.0
+                pt, pr = hist_rest[side][0]
                 for tt, rr in list(hist_rest[side])[1:]:
                     dt = tt - pt
-                    if pr: rest_time += dt
+                    if pr:
+                        rest_time += dt
                     pt, pr = tt, rr
                 span = hist_rest[side][-1][0] - hist_rest[side][0][0]
                 if span > 0:
@@ -145,10 +151,12 @@ def main():
             put_text(frame, status, (10,y0), bg=color)
             y0 += 28
 
-            put_text(frame,
-                     f"Ext:{m.wrist_ext_deg:.0f}°  Ulnar:{m.ulnar_dev_deg:.0f}°  "
-                     f"Vel:{m.speed_px:.0f}px/s  Rep:{rest_ratio:.2f}",
-                     (10,y0))
+            put_text(
+                frame,
+                f"Ext:{m.wrist_ext_deg:.0f}°  Ulnar:{m.ulnar_dev_deg:.0f}°  "
+                f"Vel:{m.speed_px:.0f}px/s  Rep:{rest_ratio:.2f}",
+                (10,y0)
+            )
             y0 += 28
 
         else:
@@ -160,6 +168,7 @@ def main():
 
     cap.release()
     cv2.destroyAllWindows()
+
 
 if __name__ == "__main__":
     main()

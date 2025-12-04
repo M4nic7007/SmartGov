@@ -4,8 +4,14 @@ import cv2, argparse, time
 from collections import deque, defaultdict
 from pathlib import Path
 from joblib import load
+
 from src.hand_module import HandAnalyzer
-from src.config import CAMERA_HANDS, FRAME_WIDTH, FRAME_HEIGHT
+from src.config import (
+    CAMERA_HANDS,
+    FRAME_WIDTH,
+    FRAME_HEIGHT,
+    TH_SPEED_REST,     # <-- IMPORTANTE
+)
 
 ROOT  = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "outputs" / "hand_left_model.pkl"
@@ -15,11 +21,13 @@ FEATS = [
     "ext_mean_1s","speed_mean_1s","rest_ratio"
 ]
 
+
 def put_text(img, txt, org, scale=0.6, color=(255,255,255), bg=(0,0,0)):
     (w,h),_ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
     x,y = org
     cv2.rectangle(img,(x-2,y-h-6),(x+w+2,y+4),bg,-1)
     cv2.putText(img,txt,(x,y),cv2.FONT_HERSHEY_SIMPLEX,scale,color,1,cv2.LINE_AA)
+
 
 # --- abertura robusta (igual ao collect) ---
 def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
@@ -49,6 +57,7 @@ def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
 
     return cap
 
+
 def open_cam_auto(camera_arg, width, height):
     import itertools
     indices = [camera_arg] if camera_arg >= 0 else [0,1,2,3,4]
@@ -60,10 +69,11 @@ def open_cam_auto(camera_arg, width, height):
     raise RuntimeError("Nenhuma combinacao index/backend/codec deu vídeo valido.")
 # ----------------------------------------------------------
 
+
 def main():
     ap = argparse.ArgumentParser()
 
-    # ———> Estes defaults vêm agora do config.py
+    # Defaults vêm do CONFIG.PY
     ap.add_argument("--camera", type=int, default=CAMERA_HANDS)
     ap.add_argument("--width", type=int, default=FRAME_WIDTH)
     ap.add_argument("--height", type=int, default=FRAME_HEIGHT)
@@ -72,13 +82,13 @@ def main():
     ap.add_argument("--no-autoswap", dest="autoswap", action="store_false", default=True)
     ap.add_argument("--win_stats", type=float, default=1.0)
     ap.add_argument("--win_rest", type=float, default=10.0)
-    ap.add_argument("--th_speed_rest", type=float, default=15.0)
+
+    # <-- AQUI: th_speed_rest já vem do CONFIG
+    ap.add_argument("--th_speed_rest", type=float, default=TH_SPEED_REST)
 
     args = ap.parse_args()
 
     clf = load(MODEL)
-
-    # ——> câmara definida pelo config
     cap = open_cam_auto(args.camera, args.width, args.height)
 
     hand = HandAnalyzer(mirror=args.mirror, auto_swap=args.autoswap)
@@ -107,6 +117,8 @@ def main():
 
             hist_ext[side].append((t, m.wrist_ext_deg))
             hist_speed[side].append((t, m.speed_px))
+
+            # <-- JÁ NÃO É 15 AQUI: usa args.th_speed_rest
             hist_rest[side].append((t, m.speed_px < args.th_speed_rest))
 
             while hist_ext[side]   and (t - hist_ext[side][0][0])   > max(args.win_stats, args.win_rest):
@@ -164,6 +176,7 @@ def main():
 
     cap.release()
     cv2.destroyAllWindows()
+
 
 if __name__ == "__main__":
     main()

@@ -4,8 +4,13 @@ from collections import deque, defaultdict
 from pathlib import Path
 
 from src.hand_module import HandAnalyzer
-from src.config import CAMERA_HANDS, FRAME_WIDTH, FRAME_HEIGHT, ROOT
-
+from src.config import (
+    CAMERA_HANDS,
+    FRAME_WIDTH,
+    FRAME_HEIGHT,
+    ROOT,
+    TH_SPEED_REST,   # <- vem agora do config
+)
 
 # Caminho do CSV
 OUT = ROOT / "data" / "hand_right_samples.csv"
@@ -111,8 +116,6 @@ def main():
     hist_speed = defaultdict(deque)
     hist_rest = defaultdict(deque)
 
-    TH_SPEED_REST = 15.0
-
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -186,7 +189,7 @@ def main():
                 last_save = now_ms
 
         else:
-            put_text(frame, "Sem mão direita detectada", (10, 30), color=(0, 0, 255))
+            put_text(frame, "Sem mão direita detetada", (10, 30), color=(0, 0, 255))
 
         # ---------- Overlays ----------
         status = {0: "(OFF)", 1: "[OK]", 2: "[RISCO]"}

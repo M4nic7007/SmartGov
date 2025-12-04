@@ -9,7 +9,8 @@ from joblib import load
 from src.config import (
     CAMERA_FACE, CAMERA_HANDS, CAMERA_POSTURE,
     FRAME_WIDTH, FRAME_HEIGHT,
-    EAR_THRESHOLD, WIN_PERCLOS, WIN_STATS
+    EAR_THRESHOLD, WIN_PERCLOS, WIN_STATS,
+    TH_SPEED_REST,          # <--- NOVO
 )
 
 from src.pose_module import PoseAnalyzer
@@ -52,7 +53,6 @@ def open_cam(idx: int, width: int, height: int, label: str):
 
 
 def main():
-
     # ---------------------------
     #  Carregar modelos
     # ---------------------------
@@ -79,7 +79,6 @@ def main():
     hist_ext   = defaultdict(deque)
     hist_speed = defaultdict(deque)
     hist_rest  = defaultdict(deque)
-    TH_SPEED_REST = 15.0
 
     # ---------------------------
     #  Abrir câmaras via config
@@ -117,7 +116,7 @@ def main():
 
                     if clf_posture:
                         pred = clf_posture.predict(feats)[0]
-                        p = float(clf_posture.predict_proba(feats)[0, 1])
+                        p = float(clf_posture.predict_proba(feats)[0, 1]) if hasattr(clf_posture, "predict_proba") else 0.0
                         status = "POSTURA MA" if pred == 1 else "POSTURA OK"
                         color  = (0,0,255) if pred==1 else (0,200,0)
                     else:
@@ -143,7 +142,7 @@ def main():
                     hist_ear.append((now, ear_mean))
                     hist_closed.append((now, m_f.eye_closed))
 
-                    # jan window
+                    # janelas
                     while hist_ear and (now - hist_ear[0][0]) > WIN_PERCLOS:
                         hist_ear.popleft()
                     while hist_closed and (now - hist_closed[0][0]) > WIN_PERCLOS:
@@ -178,7 +177,7 @@ def main():
                         feats = [[m_f.ear_left, m_f.ear_right,
                                   ear_mean, mean_1s, std_1s, perclos]]
                         pred = clf_face.predict(feats)[0]
-                        p = float(clf_face.predict_proba(feats)[0,1])
+                        p = float(clf_face.predict_proba(feats)[0,1]) if hasattr(clf_face, "predict_proba") else 0.0
                         status = "FADIGA" if pred==1 else "OK"
                         color  = (0,0,255) if pred==1 else (0,200,0)
                         put_text(frame_f, f"Face: {status} (p={p:.2f})", (10,95), bg=color)
@@ -208,7 +207,7 @@ def main():
                         hist_speed[side].append((now, m_h.speed_px))
                         hist_rest[side].append((now, m_h.speed_px < TH_SPEED_REST))
 
-                        # limpar > 1s
+                        # limpar histórico > 1s
                         for dq in (hist_ext[side], hist_speed[side], hist_rest[side]):
                             while dq and (now - dq[0][0]) > 1.0:
                                 dq.popleft()
@@ -230,7 +229,7 @@ def main():
                                       spd_mean,
                                       rest_ratio]]
                             pred = clf_side.predict(feats)[0]
-                            p = float(clf_side.predict_proba(feats)[0,1])
+                            p = float(clf_side.predict_proba(feats)[0,1]) if hasattr(clf_side,"predict_proba") else 0.0
                             status = f"{side}: RISCO" if pred==1 else f"{side}: OK"
                             color = (0,0,255) if pred==1 else (0,200,0)
                         else:
@@ -238,10 +237,12 @@ def main():
 
                         put_text(frame_h, f"{status} (p={p:.2f})", (10,y0), bg=color)
                         y0 += 25
-                        put_text(frame_h,
-                                 f"Ext:{m_h.wrist_ext_deg:.0f}° Ulnar:{m_h.ulnar_dev_deg:.0f}° "
-                                 f"Vel:{m_h.speed_px:.0f}px/s Rep:{rest_ratio:.2f}",
-                                 (10,y0))
+                        put_text(
+                            frame_h,
+                            f"Ext:{m_h.wrist_ext_deg:.0f}° Ulnar:{m_h.ulnar_dev_deg:.0f}° "
+                            f"Vel:{m_h.speed_px:.0f}px/s Rep:{rest_ratio:.2f}",
+                            (10,y0)
+                        )
                         y0 += 25
                 else:
                     put_text(frame_h, "Sem mãos detetadas", (10,20), color=(0,0,255))
