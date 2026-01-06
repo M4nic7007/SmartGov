@@ -4,73 +4,54 @@ import pandas as pd
 from sklearn.model_selection import StratifiedKFold, train_test_split, cross_validate
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import (
-    classification_report,
-    f1_score,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-    confusion_matrix,
+    classification_report, f1_score, precision_score, recall_score,
+    roc_auc_score, confusion_matrix,
 )
 from joblib import dump
 
 from src.config import ROOT
 
 
-# --------------------------
-# Caminhos consistentes
-# --------------------------
 DATA = ROOT / "data" / "facial_samples.csv"
 OUT  = ROOT / "outputs" / "facial_model.pkl"
 OUT.parent.mkdir(parents=True, exist_ok=True)
 
-# Features usadas
-FEATS = ["ear_left", "ear_right", "ear_mean", "ear_mean_1s",
-         "ear_std_1s", "perclos_3s"]
+FEATS = ["ear_left", "ear_right", "ear_mean", "ear_mean_1s", "ear_std_1s", "perclos_3s"]
 
 
 def main():
-
     print(f"[INFO] A carregar dados de: {DATA}")
 
-    # --------------------------
-    # Verificar se existe dataset
-    # --------------------------
     if not DATA.exists():
         print("[ERRO] Dataset facial não encontrado. Recolhe dados primeiro.")
         return
 
     df = pd.read_csv(DATA)
 
-    # --------------------------
-    # Filtrar só labels válidos
-    # --------------------------
+    # limpar inf/NaN e filtrar labels
+    df = df.replace([float("inf"), float("-inf")], pd.NA)
     df = df[df["label"].isin([1, 2])].copy()
-
-    if df.empty:
-        print("[ERRO] Dataset está vazio após filtrar labels 1 e 2.")
-        return
-
-    # Remover linhas incompletas
     df = df.dropna(subset=FEATS + ["label"])
+
     if df.empty:
-        print("[ERRO] Dataset sem linhas completas.")
+        print("[ERRO] Dataset vazio após limpeza/filtragem.")
         return
 
-    # Converter types (garante floats)
     for c in FEATS:
         df[c] = df[c].astype(float)
 
-    # y=1 (fadiga), y=0 (ok)
+    # y: 0=ok, 1=fadiga (label==2)
     y = (df["label"].values == 2).astype(int)
     X = df[FEATS].values
 
+    if pd.Series(y).nunique() < 2:
+        print("[ERRO] Só existe 1 classe no dataset. Recolhe mais dados (OK e FADIGA).")
+        return
+
     print(f"[INFO] Nº total de amostras: {len(df)}")
-    print(f"[INFO] Distribuição classes (0=OK, 1=FADIGA):")
+    print("[INFO] Distribuição classes (0=OK, 1=FADIGA):")
     print(pd.Series(y).value_counts())
 
-    # --------------------------
-    # Definir modelo
-    # --------------------------
     clf = RandomForestClassifier(
         n_estimators=300,
         max_depth=10,
@@ -80,17 +61,11 @@ def main():
         n_jobs=-1,
     )
 
-    # --------------------------
-    # Validação cruzada
-    # --------------------------
     print("\n[INFO] Validação cruzada 5-fold...")
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
 
     scores = cross_validate(
-        clf,
-        X,
-        y,
-        cv=cv,
+        clf, X, y, cv=cv,
         scoring=["precision", "recall", "f1", "roc_auc"],
         n_jobs=-1,
     )
@@ -101,24 +76,14 @@ def main():
     print(f"  F1:        {scores['test_f1'].mean():.3f}")
     print(f"  ROC-AUC:   {scores['test_roc_auc'].mean():.3f}")
 
-    # --------------------------
-    # Hold-out final para relatório
-    # --------------------------
     print("\n[INFO] Hold-out final (20% teste)")
     Xtr, Xte, ytr, yte = train_test_split(
-        X, y,
-        test_size=0.2,
-        stratify=y,
-        random_state=42,
+        X, y, test_size=0.2, stratify=y, random_state=42
     )
 
     clf.fit(Xtr, ytr)
     ypred = clf.predict(Xte)
-
-    try:
-        yprob = clf.predict_proba(Xte)[:, 1]
-    except:
-        yprob = None
+    yprob = clf.predict_proba(Xte)[:, 1]
 
     print("\n[TEST] Matriz de confusão:")
     print(confusion_matrix(yte, ypred))
@@ -130,15 +95,10 @@ def main():
     print("  Precisão:", precision_score(yte, ypred, zero_division=0))
     print("  Revocação:", recall_score(yte, ypred, zero_division=0))
     print("  F1:", f1_score(yte, ypred, zero_division=0))
-    if yprob is not None:
-        print("  ROC-AUC:", roc_auc_score(yte, yprob))
-    else:
-        print("  ROC-AUC: não disponível (modelo sem probabilidade).")
+    print("  ROC-AUC:", roc_auc_score(yte, yprob))
 
-    # --------------------------
-    # Guardar modelo
-    # --------------------------
-    dump(clf, OUT)
+    # guarda modelo + lista de features (para validação futura)
+    dump({"model": clf, "features": FEATS}, OUT)
     print(f"\n[OK] Modelo facial guardado em: {OUT}")
 
 

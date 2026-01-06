@@ -22,7 +22,6 @@ def put_text(img, txt, org, scale=0.6, color=(255,255,255), bg=(0,0,0)):
     cv2.rectangle(img,(x-2,y-h-6),(x+w+2,y+4),bg,-1)
     cv2.putText(img,txt,(x,y),cv2.FONT_HERSHEY_SIMPLEX,scale,color,1,cv2.LINE_AA)
 
-# --- abertura robusta (igual ao collect) ---
 def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
     api = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}.get(backend, cv2.CAP_ANY)
     cap = cv2.VideoCapture(index, api)
@@ -49,7 +48,6 @@ def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
 
     return cap
 
-
 def open_cam_auto(camera_arg, width, height):
     import itertools
     indices = [camera_arg] if camera_arg >= 0 else [0,1,2,3,4]
@@ -59,12 +57,9 @@ def open_cam_auto(camera_arg, width, height):
             print(f"[INFO] Câmara OK: index={idx} backend={backend} mjpg={use_mjpg}")
             return cap
     raise RuntimeError("Nenhuma combinação index/backend/codec deu vídeo válido.")
-# ------------------------------------------------
 
 def main():
     ap = argparse.ArgumentParser()
-
-    # Defaults agora vindos do config.py
     ap.add_argument("--camera", type=int, default=CAMERA_HANDS)
     ap.add_argument("--width", type=int, default=FRAME_WIDTH)
     ap.add_argument("--height", type=int, default=FRAME_HEIGHT)
@@ -74,12 +69,9 @@ def main():
     ap.add_argument("--win_stats", type=float, default=1.0)
     ap.add_argument("--win_rest", type=float, default=10.0)
     ap.add_argument("--th_speed_rest", type=float, default=TH_SPEED_REST)
-
     args = ap.parse_args()
 
     clf = load(MODEL)
-
-    # abrir câmara configurada
     cap = open_cam_auto(args.camera, args.width, args.height)
 
     hand = HandAnalyzer(mirror=args.mirror, auto_swap=args.autoswap)
@@ -151,16 +143,14 @@ def main():
             put_text(frame, status, (10,y0), bg=color)
             y0 += 28
 
-            put_text(
-                frame,
-                f"Ext:{m.wrist_ext_deg:.0f}°  Ulnar:{m.ulnar_dev_deg:.0f}°  "
-                f"Vel:{m.speed_px:.0f}px/s  Rep:{rest_ratio:.2f}",
-                (10,y0)
-            )
+            put_text(frame,
+                     f"Ext:{m.wrist_ext_deg:.0f}°  Ulnar:{m.ulnar_dev_deg:.0f}°  "
+                     f"Vel:{m.speed_px:.0f}px/s  Rep:{rest_ratio:.2f}",
+                     (10,y0))
             y0 += 28
 
         else:
-            put_text(frame, "Sem mao direita detetada", (10,30), color=(0,0,255))
+            put_text(frame, "Sem mão direita detetada", (10,30), color=(0,0,255))
 
         cv2.imshow("SMART-GOV.HCA - Mao Direita", frame)
         if cv2.waitKey(1) & 0xFF == ord('q'):
@@ -168,7 +158,6 @@ def main():
 
     cap.release()
     cv2.destroyAllWindows()
-
 
 if __name__ == "__main__":
     main()

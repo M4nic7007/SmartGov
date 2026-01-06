@@ -9,7 +9,7 @@ from src.config import (
     FRAME_WIDTH,
     FRAME_HEIGHT,
     ROOT,
-    TH_SPEED_REST,   # <- vem agora do config
+    TH_SPEED_REST,
 )
 
 # Caminho do CSV
@@ -26,7 +26,6 @@ def put_text(img, txt, org, scale=0.6, color=(255,255,255), bg=(0,0,0)):
 
 # ---------- abertura robusta de câmara ----------
 def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
-    import time
     api = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}.get(backend, cv2.CAP_ANY)
     cap = cv2.VideoCapture(index, api)
     if use_mjpg:
@@ -36,19 +35,14 @@ def try_open(index, width, height, backend, use_mjpg=True, warmup=20):
     cap.set(cv2.CAP_PROP_FPS, 30)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-    ok_total = False
     for _ in range(warmup):
         ok, frame = cap.read()
         if ok and frame is not None and frame.size and frame.mean() > 1.0:
-            ok_total = True
-            break
+            return cap
         time.sleep(0.02)
 
-    if not ok_total:
-        cap.release()
-        return None
-
-    return cap
+    cap.release()
+    return None
 
 
 def open_cam_auto(camera_arg, width, height):
@@ -57,9 +51,9 @@ def open_cam_auto(camera_arg, width, height):
     for idx, backend, use_mjpg in itertools.product(indices, ["dshow","msmf"], [True, False]):
         cap = try_open(idx, width, height, backend, use_mjpg=use_mjpg)
         if cap is not None:
-            print(f"[INFO] Câmara OK: index={idx} backend={backend} mjpg={use_mjpg}")
+            print(f"[INFO] Camara OK: index={idx} backend={backend} mjpg={use_mjpg}")
             return cap
-    raise RuntimeError("Nenhuma combinação index/backend/codec deu vídeo válido.")
+    raise RuntimeError("Nenhuma combinacao index/backend/codec deu vídeo valido.")
 
 
 def main():
@@ -83,21 +77,21 @@ def main():
     if write_header:
         w.writerow([
             "ts",
-            "wrist_ext_deg",
-            "ulnar_dev_deg",
+            "wrist_ext",
+            "ulnar_dev",
             "finger_spread",
-            "speed_px",
+            "speed",
             "ext_mean_1s",
             "speed_mean_1s",
             "rest_ratio",
             "label"
         ])
 
-    print(f"[INFO] A guardar dados da MÃO ESQUERDA em: {OUT}")
+    print(f"[INFO] A guardar dados da MAO ESQUERDA em: {OUT}")
 
-    # Sistema de gravação
-    delay_time    = 5000   # 5s de contagem decrescente
-    record_time   = 10000  # 10s de gravação
+    # gravação
+    delay_time    = 5000
+    record_time   = 10000
     save_every_ms = 200
 
     current_label = 0
@@ -105,7 +99,6 @@ def main():
     delay_start = record_start = last_save = 0
     saved = 0
 
-    # buffers dos movimentos
     hist_ext   = defaultdict(deque)
     hist_speed = defaultdict(deque)
     hist_rest  = defaultdict(deque)
@@ -121,7 +114,6 @@ def main():
         obs_list = hand.process(frame)
         frame = hand.draw(frame, obs_list)
 
-        # filtra só ESQUERDA
         left_obs = [o for o in obs_list if o.handedness == "Left"]
 
         if left_obs:
@@ -129,12 +121,10 @@ def main():
             m = obs.metrics
             side = "Left"
 
-            # atualizar históricos
-            hist_ext[side].append((t, m.wrist_ext_deg))
-            hist_speed[side].append((t, m.speed_px))
-            hist_rest[side].append((t, m.speed_px < TH_SPEED_REST))
+            hist_ext[side].append((t, m.wrist_ext))
+            hist_speed[side].append((t, m.speed))
+            hist_rest[side].append((t, m.speed < TH_SPEED_REST))
 
-            # janelas móveis (10s)
             for dq in (hist_ext[side], hist_speed[side], hist_rest[side]):
                 while dq and (t - dq[0][0]) > 10.0:
                     dq.popleft()
@@ -142,8 +132,8 @@ def main():
             ext_vals = [v for tt, v in hist_ext[side] if (t - tt) <= 1.0]
             spd_vals = [v for tt, v in hist_speed[side] if (t - tt) <= 1.0]
 
-            ext_mean_1s   = sum(ext_vals)/len(ext_vals) if ext_vals else m.wrist_ext_deg
-            speed_mean_1s = sum(spd_vals)/len(spd_vals) if spd_vals else m.speed_px
+            ext_mean_1s   = sum(ext_vals)/len(ext_vals) if ext_vals else m.wrist_ext
+            speed_mean_1s = sum(spd_vals)/len(spd_vals) if spd_vals else m.speed
 
             rest_ratio = 0.0
             if len(hist_rest[side]) >= 2:
@@ -158,22 +148,20 @@ def main():
                 if span > 0:
                     rest_ratio = rest_time / span
 
-            # Mostra métricas no ecrã
             put_text(
                 frame,
-                f"Left: Ext:{m.wrist_ext_deg:.0f}°  Ulnar:{m.ulnar_dev_deg:.0f}°  "
-                f"Vel:{m.speed_px:.0f}px/s  Rep:{rest_ratio:.2f}",
+                f"Left | Ext:{m.wrist_ext:.0f}°  Ulnar:{m.ulnar_dev:.0f}°  "
+                f"Vel:{m.speed:.0f}px/s  Rep:{rest_ratio:.2f}",
                 (10,30)
             )
 
-            # Salvar CSV durante gravação
             if recording and (now_ms - last_save >= save_every_ms):
                 w.writerow([
                     int(time.time()),
-                    f"{m.wrist_ext_deg:.4f}",
-                    f"{m.ulnar_dev_deg:.4f}",
+                    f"{m.wrist_ext:.4f}",
+                    f"{m.ulnar_dev:.4f}",
                     f"{m.finger_spread:.6f}",
-                    f"{m.speed_px:.4f}",
+                    f"{m.speed:.4f}",
                     f"{ext_mean_1s:.4f}",
                     f"{speed_mean_1s:.4f}",
                     f"{rest_ratio:.4f}",
@@ -186,13 +174,11 @@ def main():
         else:
             put_text(frame, "Sem mão esquerda detetada", (10, 30), color=(0, 0, 255))
 
-        # ---------- overlays ----------
         status = {0:"(OFF)", 1:"[OK]", 2:"[RISCO]"}
-        put_text(frame, f"Rótulo: {status[current_label]}  |  Teclas: 1=OK 2=RISCO  q=SAIR",
+        put_text(frame, f"Rotulo: {status[current_label]}  |  Teclas: 1=OK 2=RISCO  q=SAIR",
                  (10, 120), color=(0,255,255))
         put_text(frame, f"Amostras guardadas: {saved}", (10, 150))
 
-        # countdown
         if delay_active:
             remaining = max(0, delay_time - (now_ms - delay_start))
             put_text(frame, f"A iniciar em {remaining/1000:.1f}s", (10, 180), color=(0,200,255))
@@ -201,7 +187,6 @@ def main():
                 recording = True
                 record_start = last_save = now_ms
 
-        # gravação ativa
         if recording:
             elapsed = now_ms - record_start
             put_text(frame, f"A gravar ({max(0,record_time-elapsed)/1000:.1f}s rest.)",
@@ -210,7 +195,6 @@ def main():
                 recording = False
                 current_label = 0
 
-        # tecla
         k = cv2.waitKey(1) & 0xFF
         if k == ord("q"):
             break
@@ -223,12 +207,11 @@ def main():
             delay_active = True
             delay_start = int(time.time()*1000)
 
-        cv2.imshow("Recolha Mão Esquerda (auto-delay + auto-stop)", frame)
+        cv2.imshow("Recolha Mao Esquerda (auto-delay + auto-stop)", frame)
 
     f.close()
     cap.release()
     cv2.destroyAllWindows()
-
     print(f"[OK] Guardado em {OUT}")
 
 

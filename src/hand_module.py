@@ -1,6 +1,8 @@
-import mediapipe as mp
+# src/hand_module.py
+import time
 import cv2
 import numpy as np
+import mediapipe as mp
 from dataclasses import dataclass
 
 mp_hands = mp.solutions.hands
@@ -11,25 +13,30 @@ draw_styles = mp.solutions.drawing_styles
 @dataclass
 class HandMetrics:
     valid: bool
-    wrist_ext_deg: float = 0.0
-    ulnar_dev_deg: float = 0.0
-    finger_spread: float = 0.0
-    speed_px: float = 0.0
+    wrist_ext: float = 0.0      # degrees (proxy)
+    ulnar_dev: float = 0.0      # 0..180
+    finger_spread: float = 0.0  # ~0..1 (normalizado)
+    speed: float = 0.0          # px/s
 
 
 @dataclass
 class HandObservation:
-    handedness: str          # "Left" | "Right"
-    landmarks: object        # mediapipe LandmarkList
+    handedness: str      # "Left" | "Right"
+    landmarks: object    # mediapipe LandmarkList
     metrics: HandMetrics
 
 
 class HandAnalyzer:
-    def __init__(self, mirror: bool = False, auto_swap: bool = True,
-                 min_det: float = 0.5, min_track: float = 0.5):
+    def __init__(
+        self,
+        mirror: bool = False,
+        auto_swap: bool = True,
+        min_det: float = 0.5,
+        min_track: float = 0.5,
+    ):
         """
-        mirror=True  -> imagem de entrada está espelhada (ex.: Camo) e queremos compensar.
-        auto_swap=True -> força Left/Right com base na posição x da mão na imagem.
+        mirror=True     -> input frame é espelhado (ex: Camo) e queremos compensar.
+        auto_swap=True  -> força Left/Right com base na posição x da mão na imagem.
         """
         self.mirror = mirror
         self.auto_swap = auto_swap
@@ -42,116 +49,113 @@ class HandAnalyzer:
             model_complexity=1,
         )
 
-        # histórico por mão p/ velocidade (centro da palma)
+        # histórico para velocidade (centro da palma) por mão
         self.prev = {
             "Left":  {"center": None, "t": None},
             "Right": {"center": None, "t": None},
         }
 
-    # ---------- helpers geométricos ----------
-    def _signed_angle_deg(self, v1, v2):
+    # ---------- geometry helper ----------
+    @staticmethod
+    def _signed_angle_deg(v1, v2) -> float:
         """Ângulo assinado entre v1 e v2 em graus, intervalo [-180, 180]."""
-        a1 = np.arctan2(v1[1], v1[0])
-        a2 = np.arctan2(v2[1], v2[0])
+        a1 = np.arctan2(float(v1[1]), float(v1[0]))
+        a2 = np.arctan2(float(v2[1]), float(v2[0]))
         deg = np.degrees(a1 - a2)
-        # normalizar para [-180, 180]
-        while deg > 180.0:
+        if deg > 180.0:
             deg -= 360.0
-        while deg < -180.0:
+        if deg < -180.0:
             deg += 360.0
         return float(deg)
 
-    def _metrics_from_landmarks(self, pts, w):
+    def _metrics_from_landmarks(self, pts: np.ndarray, w: int, h: int, side: str):
         """
-        Calcula:
-        - wrist_ext_deg: +extensão / -flexão do punho
-        - ulnar_dev_deg: desvio ulnar/radial dobrado p/ 0–90°
-        - finger_spread: distância normalizada entre MCP do indicador e do mindinho
+        pts: (21,2) em pixels
+
+        Computa proxies estáveis para:
+        - wrist_ext (deg): extensão/flexão via offset vertical WRIST vs MIDDLE_MCP
+        - ulnar_dev (0..180): desvio ulnar/radial via eixo transversal da palma
+        - finger_spread (~0..1): distância index_mcp <-> pinky_mcp normalizada por largura da frame
         """
-        WRIST = 0
-        INDEX_MCP = 5
-        PINKY_MCP = 17
+        WRIST      = 0
+        INDEX_MCP  = 5
+        PINKY_MCP  = 17
         MIDDLE_MCP = 9
-        MIDDLE_TIP = 12
 
         wrist = pts[WRIST]
         idx   = pts[INDEX_MCP]
         pky   = pts[PINKY_MCP]
         mid   = pts[MIDDLE_MCP]
-        tip   = pts[MIDDLE_TIP]
 
-        palm_dir   = (idx - pky)          # eixo transversal da palma
-        finger_dir = (tip - mid)          # direção dos dedos
+        # ---------- Ulnar / radial deviation ----------
+        palm_axis = (idx - pky)               # eixo transversal
+        horiz = np.array([1.0, 0.0], dtype=np.float32)
 
-        horiz    = np.array([1.0, 0.0])
-        vertical = np.array([0.0, -1.0])
+        ulnar_signed = self._signed_angle_deg(palm_axis, horiz)   # [-180, 180]
+        base = float(np.clip(abs(ulnar_signed), 0.0, 180.0))       # 0..180
 
-        # Desvio ulnar/radial em 0..180 (já não dobramos para 0..90)
-        ulnar_signed = self._signed_angle_deg(palm_dir, horiz)  # [-180, 180]
-        ulnar_dev = float(abs(ulnar_signed))                    # 0..180
-        ulnar_dev = float(np.clip(ulnar_dev, 0.0, 180.0))
+        # Normalização para ter "0 ~ neutro" em ambos os lados (proxy)
+        # Mantém a tua lógica, mas com clamp final.
+        if side == "Left":
+            ulnar_dev = float(np.clip(180.0 - base, 0.0, 180.0))
+        else:
+            ulnar_dev = float(np.clip(base, 0.0, 180.0))
 
+        # ---------- Wrist extension / flexion (proxy) ----------
+        # y aumenta para baixo:
+        # mid acima do wrist => dy positivo => extensão (+)
+        dy = float(wrist[1] - mid[1])
+        wrist_ext = (dy / max(float(h), 1.0)) * 240.0
+        wrist_ext = float(np.clip(wrist_ext, -120.0, 120.0))
 
-        # Extensão/flexão do punho (assinado)
-        ext_signed = self._signed_angle_deg(finger_dir, vertical)   # 0 ≈ dedos para cima
-        wrist_ext = float(np.clip(-ext_signed, -60.0, 60.0))        # +extensão / -flexão
-
-        # Abertura da mão (normalizada ao width)
-        finger_spread = float(np.linalg.norm(idx - pky) / (w + 1e-6))
+        # ---------- Finger spread ----------
+        finger_spread = float(np.linalg.norm(idx - pky) / (max(float(w), 1.0) + 1e-6))
+        finger_spread = float(np.clip(finger_spread, 0.0, 1.5))
 
         return wrist_ext, ulnar_dev, finger_spread
 
-    # ---------- processamento principal ----------
+    # ---------- main processing ----------
     def process(self, frame):
         """Devolve lista de HandObservation (0, 1 ou 2 mãos)."""
         h, w = frame.shape[:2]
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         res = self.hands.process(rgb)
 
-        if not res.multi_hand_landmarks:
-            # reset centros
-            for side in self.prev:
-                self.prev[side]["center"] = None
-                self.prev[side]["t"] = None
+        if not res.multi_hand_landmarks or not res.multi_handedness:
+            # não reseta o prev: assim, quando a mão voltar, speed volta a ser realista
             return []
 
         observations = []
-        import time
 
         for lm, cls in zip(res.multi_hand_landmarks, res.multi_handedness):
-            # label original do MediaPipe ("Left"/"Right")
-            side_raw = cls.classification[0].label
+            side_raw = cls.classification[0].label  # "Left"/"Right"
 
-            # pontos 2D em píxeis
             pts = np.array([[p.x * w, p.y * h] for p in lm.landmark], dtype=np.float32)
 
-            # decisão final de mão (auto_swap + mirror)
-            wrist_x = pts[0][0]  # WRIST.x
+            # definir side final (auto_swap + mirror)
+            wrist_x = float(pts[0][0])
             if self.auto_swap:
                 if self.mirror:
-                    # vídeo espelhado: a mão direita aparece à esquerda do ecrã
-                    side = "Right" if wrist_x < w / 2 else "Left"
+                    side = "Right" if wrist_x < (w / 2) else "Left"
                 else:
-                    # vídeo normal: mão direita -> lado direito do ecrã
-                    side = "Right" if wrist_x > w / 2 else "Left"
+                    side = "Right" if wrist_x > (w / 2) else "Left"
             else:
                 side = side_raw
 
-            # métricas geométricas
-            wrist_ext, ulnar_dev, finger_spread = self._metrics_from_landmarks(pts, w)
+            wrist_ext, ulnar_dev, finger_spread = self._metrics_from_landmarks(pts, w, h, side)
 
-            # velocidade do centro da palma por mão
-            center = (pts[0] + pts[9]) / 2.0   # WRIST e MIDDLE_MCP
+            # velocidade do centro da palma
+            center = (pts[0] + pts[9]) / 2.0  # WRIST e MIDDLE_MCP
             t_now = time.time()
+
             speed = 0.0
             prev_c = self.prev[side]["center"]
             prev_t = self.prev[side]["t"]
             if prev_c is not None and prev_t is not None:
-                dt = t_now - prev_t
-                if dt > 0:
+                dt = t_now - float(prev_t)
+                if dt > 1e-6:
                     speed = float(np.linalg.norm(center - prev_c) / dt)
 
-            # atualizar histórico dessa mão
             self.prev[side]["center"] = center
             self.prev[side]["t"] = t_now
 
@@ -161,17 +165,17 @@ class HandAnalyzer:
                     landmarks=lm,
                     metrics=HandMetrics(
                         valid=True,
-                        wrist_ext_deg=wrist_ext,
-                        ulnar_dev_deg=ulnar_dev,
+                        wrist_ext=wrist_ext,
+                        ulnar_dev=ulnar_dev,
                         finger_spread=finger_spread,
-                        speed_px=speed,
+                        speed=speed,
                     ),
                 )
             )
 
         return observations
 
-    # ---------- desenho ----------
+    # ---------- drawing ----------
     def draw(self, frame, observations):
         if not observations:
             return frame

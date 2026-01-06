@@ -2,6 +2,7 @@
 import tkinter as tk
 import subprocess
 import sys
+import cv2
 
 def run_module(module_path: str):
     try:
@@ -66,7 +67,7 @@ def main():
         tk.Button(
             frame,
             text="Geral (Dashboard)",
-            command=lambda: run_module("src.main")
+            command=lambda: run_module("src.dashboard")
         ).pack(fill="x", pady=3)
 
         tk.Button(

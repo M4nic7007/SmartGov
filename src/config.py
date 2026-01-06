@@ -3,9 +3,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # ---------- CÂMARAS ----------
-CAMERA_POSTURE = -2
-CAMERA_FACE    = 1
-CAMERA_HANDS   = 0
+CAMERA_POSTURE = 0
+CAMERA_FACE    = 2
+CAMERA_HANDS   = 1
 
 # ---------- RESOLUÇÃO ----------
 FRAME_WIDTH  = 1280
