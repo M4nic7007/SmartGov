@@ -30,7 +30,7 @@ class FatigueMetrics:
 
 
 class FatigueAnalyzer:
-    def __init__(self, min_det=0.6, min_track=0.6, ear_thresh=0.21):
+    def __init__(self, min_det=0.8, min_track=0.8, ear_thresh=0.21):
         self.mesh = mp_face.FaceMesh(
             refine_landmarks=True,
             max_num_faces=1,
