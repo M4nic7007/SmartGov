@@ -1,0 +1,89 @@
+========================
+SMARTGOV - QUERIES FLUX
+Bucket: smartgov
+Measurement: telemetry
+Formato: 1 linha por _time (pivot)
+========================
+
+
+------------------------
+1) FACE (camera=frontal)
+------------------------
+from(bucket: "smartgov")
+  |> range(start: -8d)
+  |> filter(fn: (r) =>
+    r._measurement == "telemetry" and
+    r.module == "face" and
+    r.camera == "frontal"
+  )
+  |> filter(fn: (r) =>
+    r._field =~ /^(ear_left|ear_right|ear_mean|p_fatigue|perclos_3s|label)$/
+  )
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> keep(columns: ["_time","ear_left","ear_right","ear_mean","p_fatigue","perclos_3s","label"])
+  |> sort(columns: ["_time"])
+
+
+------------------------
+2) POSTURE (camera=posture/top)
+------------------------
+from(bucket: "smartgov")
+  |> range(start: -8d)
+  |> filter(fn: (r) =>
+    r._measurement == "telemetry" and
+    r.module == "posture"
+  )
+  |> filter(fn: (r) =>
+    r._field =~ /^(trunk_deg|shoulder_deg|head_deg|p_bad_posture|label)$/
+  )
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> keep(columns: ["_time","trunk_deg","shoulder_deg","head_deg","p_bad_posture","label"])
+  |> sort(columns: ["_time"])
+
+
+------------------------
+3) HAND LEFT (camera=top)
+(versão "explorar" - mostra TODOS os fields)
+------------------------
+from(bucket: "smartgov")
+  |> range(start: -90m)
+  |> filter(fn: (r) =>
+    r._measurement == "telemetry" and
+    r.module == "hand_left" and
+    r.camera == "top"
+  )
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> sort(columns: ["_time"])
+
+
+------------------------
+4) HAND RIGHT (camera=top)
+(versão "explorar" - mostra TODOS os fields)
+------------------------
+from(bucket: "smartgov")
+  |> range(start: -90m)
+  |> filter(fn: (r) =>
+    r._measurement == "telemetry" and
+    r.module == "hand_right" and
+    r.camera == "top"
+  )
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> sort(columns: ["_time"])
+
+
+========================
+NOTAS IMPORTANTES
+========================
+- Se apagaste/recriaste o bucket, usa range(start: -15m) ou -1h para testes.
+- Para CSV final semanal usa range(start: -7d) ou datas fixas.
+- Nos HANDS, eu deixei "explorar" porque os nomes dos _field podem variar.
+  Assim que vires a lista de colunas, eu faço a versão final com filter(_field =~ /^(...|...|...)$/) + keep(...).
+- Se a tua camera de face/posture não for "frontal"/"top", troca o valor de r.camera conforme as tags reais no Influx.
+
+Comandos:
+#cd "C:\Program Files\InfluxData\influxdb2"
+#.\influxd.exe
+#cd C:\Users\mario\Desktop\SmartGov
+#.\.venv\Scripts\Activate.ps1
+#python -m src.collect_data
+

@@ -1,7 +1,7 @@
 # src/telemetry/influx_writer.py
 import os
 from dataclasses import dataclass
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from influxdb_client import InfluxDBClient, Point
 from influxdb_client.client.write_api import SYNCHRONOUS
@@ -18,15 +18,46 @@ class InfluxEnv:
     bucket: str
 
 
-def load_influx_env() -> InfluxEnv:
-    try:
-        url = os.environ["INFLUX_URL"]
-        token = os.environ["INFLUX_TOKEN"]
-        org = os.environ["INFLUX_ORG"]
-        bucket = os.environ["INFLUX_BUCKET"]
-    except KeyError as e:
-        raise RuntimeError(f"Variável de ambiente em falta: {e.args[0]}") from None
-    return InfluxEnv(url=url, token=token, org=org, bucket=bucket)
+def _get_env(name: str) -> str:
+    v = os.getenv(name, "")
+    return str(v).strip() if v is not None else ""
+
+
+def load_influx_env(
+    *,
+    url: str = "",
+    token: str = "",
+    org: str = "",
+    bucket: str = "",
+    require: bool = True,
+) -> InfluxEnv:
+    """
+    Se vierem valores (via GUI), têm prioridade.
+    Caso contrário, tenta ir buscar ao ambiente.
+
+    require=True:
+      - se faltar algum dos 4, lança erro (o engine fica com Influx OFF)
+    """
+    def _get(key: str, override: str) -> str:
+        override = (override or "").strip()
+        if override:
+            return override
+        return (os.environ.get(key, "") or "").strip()
+
+    url_v = _get("INFLUX_URL", url)
+    token_v = _get("INFLUX_TOKEN", token)
+    org_v = _get("INFLUX_ORG", org)
+    bucket_v = _get("INFLUX_BUCKET", bucket)
+
+    if require and not all([url_v, token_v, org_v, bucket_v]):
+        missing = []
+        if not url_v: missing.append("INFLUX_URL")
+        if not token_v: missing.append("INFLUX_TOKEN")
+        if not org_v: missing.append("INFLUX_ORG")
+        if not bucket_v: missing.append("INFLUX_BUCKET")
+        raise RuntimeError(f"Config Influx incompleta. Em falta: {', '.join(missing)}")
+
+    return InfluxEnv(url=url_v, token=token_v, org=org_v, bucket=bucket_v)
 
 
 
@@ -111,12 +142,6 @@ class InfluxWriter:
 # =========================
 #     SCHEMAS (CSV 1:1)
 # =========================
-# Nota:
-# - label é inteiro (ground-truth no collect / predição no realtime)
-# - adicionamos campos opcionais para análise ao vivo e posterior:
-#   * face: p_fatigue
-#   * hands: p_risk
-#   * posture: p_bad_posture (opcional)
 FACE_FIELDS = [
     "ear_left",
     "ear_right",
@@ -126,7 +151,7 @@ FACE_FIELDS = [
     "perclos_3s",
     "eye_closed",
     "label",
-    "p_fatigue",      # opcional (realtime)
+    "p_fatigue",
 ]
 
 HAND_FIELDS = [
@@ -138,7 +163,7 @@ HAND_FIELDS = [
     "speed_mean_1s",
     "rest_ratio",
     "label",
-    "p_risk",         # opcional (realtime)
+    "p_risk",
 ]
 
 POSTURE_FIELDS = [
@@ -146,7 +171,7 @@ POSTURE_FIELDS = [
     "shoulder_deg",
     "head_deg",
     "label",
-    "p_bad_posture",  # opcional (realtime)
+    "p_bad_posture",
 ]
 
 
@@ -181,7 +206,6 @@ def pick_fields(row: Dict[str, Any], allowed: list[str]) -> Dict[str, Any]:
             else:
                 out[k] = float(v)
         except (TypeError, ValueError):
-            # Não escreve valores inválidos
             out[k] = None
 
     return out

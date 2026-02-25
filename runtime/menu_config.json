@@ -1,0 +1,10 @@
+{
+  "subject": "S01",
+  "camera_face_tag": "frontal",
+  "camera_posture_tag": "lateral",
+  "camera_hands_tag": "top",
+  "retry_seconds": 5,
+  "no_gui": true,
+  "influx_ui_url": "http://localhost:8086",
+  "grafana_url": "http://localhost:3000"
+}

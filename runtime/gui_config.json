@@ -1,0 +1,19 @@
+{
+  "cameras": {
+    "face": 1,
+    "posture": 2,
+    "hands": 3
+  },
+  "models": {
+    "face_model_path": "outputs/facial_modelV2.pkl",
+    "hand_left_model_path": "outputs/hand_left_modelV3.pkl",
+    "hand_right_model_path": "outputs/hand_right_modelV3.pkl",
+    "posture_model_path": "outputs/posture_model.pkl"
+  },
+  "influx": {
+    "url": "http://localhost:8086",
+    "org": "smartgov",
+    "bucket": "smartgov",
+    "token": "IZzeE5PqMRdoDNpuVgpuSDgDur7hvyM8FSiHvlLCVXPx3cNpLgNZ5MEV6R7Zr9ojvbt91W2JBjhmwb2icJjLEg=="
+  }
+}
